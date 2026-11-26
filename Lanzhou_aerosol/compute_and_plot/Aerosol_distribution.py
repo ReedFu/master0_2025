@@ -16,11 +16,11 @@ plt.rcParams['mathtext.it'] = 'Times New Roman'
 # ================= 2. 数据处理 =================
 # 提取粒径区间列名，并将其转换为浮点数，作为 X 轴坐标
 final_psd_df = pd.read_csv(r"D:\Coding\Data\Lanzhou_aerosol\SMPS+APS\final_psd(v2.2.1(SP)).csv", index_col=0, parse_dates=True)
-#status_df = pd.read_csv(r"D:\Coding\Data\Lanzhou_aerosol\SMPS+APS\instrument_status(v2.0.1(SP)).csv", index_col=0, parse_dates=True)
 inp_df = pd.read_csv(r"D:\Coding\Data\Lanzhou_cfdc\processed\N_INP(202412-202509)v2.4.2.csv", index_col=0, parse_dates=True)
+#total_surface_area_df = pd.read_csv(r"D:\Coding\Data\Lanzhou_aerosol\SMPS+APS\Total_Surface_Area(v2.2.1(SP)).csv", index_col=0, parse_dates=True)
 
 inp_df = inp_df[inp_df['Is_Significant'] == True]
-df= pd.merge_asof(inp_df, final_psd_df, left_index=True, right_index=True, direction='nearest', tolerance=pd.Timedelta('1h'))
+df= pd.merge_asof(inp_df, final_psd_df, left_index=True, right_index=True, direction='nearest', tolerance=pd.Timedelta('30min'))
 
 size_columns = df.columns[9:]
 print("粒径区间列名:", size_columns)
@@ -100,5 +100,5 @@ for x in [100, 500, 1000, 2500, 10000]:
 ax.legend(loc='lower left', fontsize=12, frameon=False)
 
 plt.tight_layout()
-plt.savefig(r'D:\Coding\master0_2025\Thesis\Aerosol distribution.png', dpi=500,bbox_inches='tight')
-print("图表已保存至: D:\\Coding\\master0_2025\\Thesis\\Aerosol distribution.png")
+plt.savefig(r'D:\Codex\Thesis2paper\Fig&Table\Aerosol distribution.png', dpi=500,bbox_inches='tight')
+print("图表已保存至: D:\\Codex\\Thesis2paper\\Fig&Table\\Aerosol distribution.png")
