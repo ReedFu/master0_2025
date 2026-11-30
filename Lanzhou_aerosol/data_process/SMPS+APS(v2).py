@@ -8,10 +8,11 @@
 # v2.0: 修改了 SMPS+APS 的合并逻辑; 生成 bin_metadata 数据集.
 # v2.0.1(special version, SP): `MAX_APS_DP` 参数调整为 20000 nm, 以包含更大粒径范围的 APS 数据, 便于绘制气溶胶粒子谱分布.
 # v2.0.2(SP): 仅保留2024.12.22之后的数据, 与INP数据时间范围保持一致, 用于绘制气溶胶粒子谱分布图.
-# 注意: SP版本仅 final_psd.csv 文件有用, 其他输出文件可忽略.
+# 注意: SP版本仅 final_psd.csv 和 Total_Surface_Area.csv 文件有用, 其他输出文件可忽略.
 # v2.1: 仅保留2024.12.22之后的数据, 与INP数据时间范围保持一致. `MAX_APS_DP`=2500.
 # v2.2: 将 INP 数据的时间匹配容差从 1h 改为 30min, 与 Chen et al.(2026) 保持一致.
 # v2.2.1(SP): `MAX_APS_DP` 参数调整为 20000 nm, 以包含更大粒径范围的 APS 数据, 便于绘制气溶胶粒子谱分布.
+# v2.2.2(SP): 生成 Total_Surface_Area.csv 文件. 不更新版本号.
 
 # Note: the unit of dN/dlogDp (raw files) is #/cm3.
 # Note: the unit of Total_Surface_Area (calculated) is μm2/cm3.
@@ -469,12 +470,14 @@ def process_aerosol_data(config: dict):
 
     final_psd_df.index.name = "__dt__"
     final_psd_df.to_csv(out_dir / f"final_psd({config['VERSION']}).csv")
+    surface_area.to_csv(out_dir / f"Total_Surface_Area({config['VERSION']}).csv", index=True)
     bin_metadata.to_csv(out_dir / f"psd_bin_metadata({config['VERSION']}).csv", index=False)
     status_df.to_csv(out_dir / f"instrument_status({config['VERSION']}).csv", index=False)
     inp_result.to_csv(out_dir / f"INP+ns({config['VERSION']}).csv", index=False)
 
     print(f"💾 文件已保存至：{out_dir}")
     print(f"   - final_psd({config['VERSION']}).csv")
+    print(f"   - Total_Surface_Area({config['VERSION']}).csv")
     print(f"   - psd_bin_metadata({config['VERSION']}).csv")
     print(f"   - instrument_status({config['VERSION']}).csv")
     print(f"   - INP+ns({config['VERSION']}).csv")
