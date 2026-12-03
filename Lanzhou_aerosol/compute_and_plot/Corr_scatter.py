@@ -23,14 +23,12 @@ OUTPUT_DIR = Path(
 )
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-TARGET_TEMP = -30
-
-# 默认只绘制 -30 ℃；需要多个温度时，可以改为 [-20, -25, -30]
+# 默认只绘制 -30 ℃；需要多个温度时，可以改为 [-20, -25, -30, -35]
 TARGET_TEMPS = [-20, -25, -30, -35]
 
 # 时间筛选
-time_start = pd.to_datetime('2025-09-11 00:00:00')
-time_end = pd.to_datetime('2025-09-17 23:59:59')
+time_start = pd.to_datetime("2025-09-11 00:00:00")
+time_end = pd.to_datetime("2025-09-17 23:59:59")
 
 # 只绘制冬季时，可改为 ["Winter"]
 SEASON_LIST = ["Autumn"]
@@ -69,7 +67,7 @@ ELEMENT_LIST = [
 ]
 
 INP_COL = "N_INP(#/L)"   # 可改为 "n_s(#/m2)"
-LOG_TAG = 0             # 0：原始数据；1：log10 转换
+LOG_TAG = 0              # 0：原始数据；1：log10 转换
 
 DPI = 300
 
@@ -92,8 +90,8 @@ col_mapping = {
     "SO2": r"SO$_2$",
     "HNO2": r"HNO$_2$",
     "HCl": r"HCl",
-    #"OC(optical)": "OC",
-    #"EC(optical)": "EC",
+    # "OC(optical)": "OC",
+    # "EC(optical)": "EC",
     "N_10-500nm": r"N$_{10-500\,nm}$",
     "N_10-1000nm": r"N$_{10-1000\,nm}$",
     "N_500-2500nm": r"N$_{500-2500\,nm}$",
@@ -112,12 +110,8 @@ inp_mapping = {
 df_merged = pd.read_csv(MERGED_FILE)
 df_source = pd.read_csv(SOURCE_FILE)
 
-df_merged["Time"] = pd.to_datetime(
-    df_merged["Time"], errors="coerce"
-)
-df_source["Time"] = pd.to_datetime(
-    df_source["Time"], errors="coerce"
-)
+df_merged["Time"] = pd.to_datetime(df_merged["Time"], errors="coerce")
+df_source["Time"] = pd.to_datetime(df_source["Time"], errors="coerce")
 
 # merge_asof 不允许匹配键存在缺失值
 df_merged = df_merged.dropna(subset=["Time"])
@@ -139,16 +133,11 @@ df_merged = df_merged.loc[
 ].copy()
 
 required_cols = ["Season", "T_a(degC)", INP_COL]
-missing_cols = [
-    col for col in required_cols
-    if col not in df_merged.columns
-]
+missing_cols = [col for col in required_cols if col not in df_merged.columns]
 if missing_cols:
     raise ValueError(f"缺少必要的数据列：{missing_cols}")
 
-df_merged["T_a(degC)"] = pd.to_numeric(
-    df_merged["T_a(degC)"], errors="coerce"
-)
+df_merged["T_a(degC)"] = pd.to_numeric(df_merged["T_a(degC)"], errors="coerce")
 df_merged["Season"] = df_merged["Season"].astype("string").str.strip()
 
 
@@ -158,10 +147,12 @@ df_merged["Season"] = df_merged["Season"].astype("string").str.strip()
 def calculate_corr_cell(df, temp, element, log_tag):
     """
     返回：
-        x, y：实际绘图及计算相关系数的数据
-        r, p：Pearson 相关系数及其 p 值
-        n：有效样本数
-        status：数据状态
+        x, y        : 实际参与计算和绘图的数据（已剔除未检出值）
+        r, p        : Pearson 相关系数及其 p 值（不满足条件时为 NaN）
+        n           : 参与计算的样本数
+        n_total     : 剔除无效值之前的成对样本数（两列都非缺失）
+        n_removed   : 因未检出（元素 ≤ 0）或 INP ≤ 0 被剔除的样本数
+        status      : 数据状态
     """
     df_temp = df.loc[
         df["T_a(degC)"].eq(temp),
@@ -170,16 +161,15 @@ def calculate_corr_cell(df, temp, element, log_tag):
 
     # 转换为数值，剔除占位值、无穷值和缺失值
     df_temp = df_temp.apply(pd.to_numeric, errors="coerce")
-    df_temp = df_temp.replace(
-        [-999, np.inf, -np.inf], np.nan
-    ).dropna(subset=[element, INP_COL])
+    df_temp = df_temp.replace([-999, np.inf, -np.inf], np.nan)
+    df_temp = df_temp.dropna(subset=[element, INP_COL])
 
-    # 对数转换前，两列都必须 > 0
-    if log_tag:
-        df_temp = df_temp.loc[
-            (df_temp[element] > 0)
-            & (df_temp[INP_COL] > 0)
-        ]
+    n_total = len(df_temp)
+
+    # 剔除未检出样本（元素 ≤ 0）；同时剔除 INP ≤ 0（无法用于对数坐标）
+    df_temp = df_temp.loc[(df_temp[element] > 0) & (df_temp[INP_COL] > 0)]
+
+    n_removed = n_total - len(df_temp)
 
     x = df_temp[element].to_numpy(dtype=float)
     y = df_temp[INP_COL].to_numpy(dtype=float)
@@ -194,13 +184,14 @@ def calculate_corr_cell(df, temp, element, log_tag):
     # 沿用原代码：至少需要 3 个有效样本
     if n < 3:
         status = "Insufficient samples"
+    # 剔除之后，若任一变量恒定，则不计算相关系数
     elif np.unique(x).size < 2 or np.unique(y).size < 2:
         status = "Constant data"
     else:
         r, p = stats.pearsonr(x, y)
         status = "OK"
 
-    return x, y, r, p, n, status
+    return x, y, r, p, n, n_total, n_removed, status
 
 
 def get_significance_star(p):
@@ -223,9 +214,35 @@ def safe_filename(text):
 # 5. 绘制单张散点图
 # ==================================================
 def plot_corr_scatter(df, temp, season, element, log_tag):
-    x, y, r, p, n, status = calculate_corr_cell(
+    x, y, r, p, n, n_total, n_removed, status = calculate_corr_cell(
         df, temp, element, log_tag
     )
+
+    base_result = {
+        "Temperature": temp,
+        "Season": season,
+        "Element": element,
+        "INP_COL": INP_COL,
+        "LOG_TAG": log_tag,
+        "r": r,
+        "p": p,
+        "Significance": "",
+        "n": n,
+        "n_total_pairs": n_total,
+        "n_removed_nondetect_or_invalid": n_removed,
+        "Status": status,
+        "Figure": "",
+    }
+
+    # 不满足条件的数据不绘图，只在统计表中记录
+    if status != "OK":
+        print(
+            f"跳过绘图：T={temp:g}, {season}, {element} | "
+            f"n={n}, status={status}"
+        )
+        return base_result
+
+    star = get_significance_star(p)
 
     fig, ax = plt.subplots(figsize=(5.6, 4.8))
 
@@ -246,22 +263,17 @@ def plot_corr_scatter(df, temp, season, element, log_tag):
     if log_tag:
         xlabel = f"log10({xlabel})"
         ylabel = f"log10({ylabel})"
+    else:
+        # 数据已为正值，使用对数坐标
+        ax.set_xscale("log")
+        ax.set_yscale("log")
 
     ax.set_xlabel(xlabel, fontsize=12)
     ax.set_ylabel(ylabel, fontsize=12)
-    ax.set_title(
-        f"{season} | T = {temp:g} °C",
-        fontsize=14,
-        pad=12,
-    )
+    ax.set_title(f"{season} | T = {temp:g} °C", fontsize=14, pad=12)
 
     # 右上角标注，位置使用坐标轴比例，避免随数据范围变化
-    star = get_significance_star(p)
-    if np.isfinite(r):
-        annotation = f"Pearson r = {r:.2f}{star}\nn = {n}"
-    else:
-        annotation = f"Pearson r = N/A\nn = {n}"
-
+    annotation = f"Pearson r = {r:.2f}{star}\nn = {n}"
     ax.text(
         0.97,
         0.97,
@@ -278,9 +290,7 @@ def plot_corr_scatter(df, temp, season, element, log_tag):
         },
         zorder=5,
     )
-    if status == "OK":
-        ax.set_xscale('log')
-        ax.set_yscale('log')
+
     ax.tick_params(axis="both", labelsize=11, direction="in")
     ax.grid(True, linestyle="--", linewidth=0.5, alpha=0.25)
     ax.set_axisbelow(True)
@@ -300,33 +310,19 @@ def plot_corr_scatter(df, temp, season, element, log_tag):
     output_path = save_dir / filename
 
     try:
-        fig.savefig(
-            output_path,
-            dpi=DPI,
-            bbox_inches="tight",
-        )
+        fig.savefig(output_path, dpi=DPI, bbox_inches="tight")
     finally:
         plt.close(fig)
 
     print(
         f"已保存：{output_path.name} | "
-        f"T={temp:g}, {season}, n={n}, status={status}"
+        f"T={temp:g}, {season}, n={n}（总成对样本 {n_total}，剔除 {n_removed}）"
     )
-    if status == "OK":
-        print(f"Pearson r = {r:.4f}, p = {p:.4e}, significance = {star}")
-    return {
-        "Temperature": temp,
-        "Season": season,
-        "Element": element,
-        "INP_COL": INP_COL,
-        "LOG_TAG": log_tag,
-        "r": r,
-        "p": p,
-        "Significance": star,
-        "n": n,
-        "Status": status,
-        "Figure": str(output_path),
-    }
+    print(f"Pearson r = {r:.4f}, p = {p:.4e}, significance = {star}")
+
+    base_result["Significance"] = star
+    base_result["Figure"] = str(output_path)
+    return base_result
 
 
 # ==================================================
@@ -336,9 +332,7 @@ results = []
 
 for temp in TARGET_TEMPS:
     for season in SEASON_LIST:
-        df_season = df_merged.loc[
-            df_merged["Season"].eq(season)
-        ]
+        df_season = df_merged.loc[df_merged["Season"].eq(season)]
 
         for element in ELEMENT_LIST:
             if element not in df_merged.columns:
@@ -357,11 +351,7 @@ for temp in TARGET_TEMPS:
 df_result = pd.DataFrame(results)
 
 output_filename = OUTPUT_DIR / "Pearson_Scatter_Statistics.csv"
-df_result.to_csv(
-    output_filename,
-    index=False,
-    encoding="utf-8-sig",
-)
+df_result.to_csv(output_filename, index=False, encoding="utf-8-sig")
 
 print(f"\n散点图保存目录：{OUTPUT_DIR}")
 print(f"相关统计结果：{output_filename}")
