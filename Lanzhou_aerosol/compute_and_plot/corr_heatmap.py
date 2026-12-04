@@ -198,12 +198,22 @@ if __name__ == "__main__":
     configure_plot_style()
     
     # 2. 读取数据
-    df_data = pd.read_csv(r"D:\Coding\Data\Lanzhou_chemical\Corr_heatmap_merged.csv")
+    df_merged = pd.read_csv(r"D:\Coding\Data\Lanzhou_chemical\INP+ns+phys+chem.csv", parse_dates=['Time'])
+    df_source = pd.read_csv(r"D:\Coding\Data\Lanzhou_chemical\PMF Processed (SigOnly)\source_contrib_clean.csv", parse_dates=['Time'])
+
+    df_data = pd.merge_asof(
+        df_merged.sort_values("Time"),
+        df_source.sort_values("Time"),
+        left_on="Time",
+        right_on="Time",
+        direction="nearest",
+        tolerance=pd.Timedelta("30min")
+    )
     
     # 3. 计算相关系数和P值矩阵
     # TEMPERATURE_LIST = [-35, -30, -25, -20, -15]
     target_temp = -30
-    
+    #for target_temp in [-35, -30, -25, -20, -15]:
     temp_mask = df_data['T_a(degC)'] == target_temp
     for season in ['Spring', 'Summer', 'Autumn', 'Winter']:
         season_mask = df_data['Season'] == season
