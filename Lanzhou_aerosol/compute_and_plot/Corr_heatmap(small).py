@@ -2,11 +2,8 @@ import pandas as pd
 import scipy.stats as stats
 import numpy as np
 
-df_merged = pd.read_csv(r"D:\Coding\Data\Lanzhou_chemical\INP+ns+phys+chem.csv")
-df_source = pd.read_csv(r"D:\Coding\Data\Lanzhou_chemical\PMF Processed (SigOnly)\source_contrib_clean.csv")
-
-df_merged['Time'] = pd.to_datetime(df_merged['Time'])
-df_source['Time'] = pd.to_datetime(df_source['Time'])
+df_merged = pd.read_csv(r"D:\Coding\Data\Lanzhou_chemical\INP+ns+phys+chem.csv", parse_dates=['Time'])
+df_source = pd.read_csv(r"D:\Coding\Data\Lanzhou_chemical\PMF Processed (SigOnly)\source_contrib_clean.csv", parse_dates=['Time'])
 
 df_merged = pd.merge_asof(
 	df_merged.sort_values("Time"),
@@ -14,7 +11,7 @@ df_merged = pd.merge_asof(
 	left_on="Time",
 	right_on="Time",
 	direction="nearest",
-	tolerance=pd.Timedelta("1h")
+	tolerance=pd.Timedelta("30min")
 )
 #df_merged.to_csv(r"D:\Coding\Data\Lanzhou_chemical\All_dataset.csv", index=False)
 TARGET_TEMP = -30
