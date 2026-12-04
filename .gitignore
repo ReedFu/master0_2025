@@ -4,3 +4,4 @@
 **/*.txt
 **/*.pdf
 Lanzhou_backtraj/trajectories/*
+Lanzhou_backtraj/case1_Sept/tdump/*
