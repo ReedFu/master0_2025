@@ -19,7 +19,7 @@ class Configuration:
 
     # File paths
     input_file: Path = Path(r"D:\Coding\Data\Lanzhou_chemical\INP+ns+phys+chem.csv")
-    output_dir: Path = Path(r"D:\Coding\master0_2025\Lanzhou_cfdc\parameterization\C24")
+    output_dir: Path = Path(r"D:\Coding\master0_2025\Lanzhou_cfdc\parameterization\C26")
 
     # CSV column names
     col_datetime: str = "Time"
@@ -45,7 +45,7 @@ class Configuration:
     restrict_to_published_t_range: bool = False  # If True, exclude records outside the scheme's valid temperature range
 
     # Time range restriction (optional)
-    time_range: Optional[Tuple[str, str]] = ("2025-09-11", "2025-09-18")  # e.g., ("2024-01-01", "2024-12-31") or None for no restriction
+    time_range: Optional[Tuple[str, str]] = ("2025-09-11", "2025-09-18")  # e.g., ("2025-09-11", "2025-09-18") or None for no restriction
 
     # Detection limit
     detection_limit: Optional[float] = None  # In observed INP unit
@@ -262,10 +262,37 @@ class DeMott2015NScheme(ParameterizationScheme):
         )
 
 
+class Chen2026Scheme(ParameterizationScheme):
+    """Chen et al. (2026) n1.0- and temperature-based scheme.
+
+    n_IN = 0.0007 * (273.16 - T_K)^2.6168
+           * n1^(0.0934 * (273.16 - T_K) - 1.6206)
+
+    Fixed published coefficients; no refitting.
+    """
+
+    name = "Chen2026"
+    n1_unit = "cm^-3"
+    temperature_unit = "kelvin"
+    inp_unit = "L^-1"
+    valid_t_range = (238.15, 258.15)
+    reference = "Chen et al. (2026), Eq.S11 and Table S3"
+
+    def predict(self, temperature, n1p0):
+        temperature = np.asarray(temperature, dtype=float)
+        n1p0 = np.asarray(n1p0, dtype=float)
+
+        exponent = 0.0934 * (273.16 - temperature) - 1.6206
+        return (
+            0.0007 * (273.16 - temperature) ** 2.6168
+            * np.power(n1p0, exponent)
+        )
+
 # Registry: add new schemes here to make them selectable.
 SCHEME_REGISTRY: Dict[str, ParameterizationScheme] = {
     Chen2024Scheme.name: Chen2024Scheme(),
     DeMott2015NScheme.name: DeMott2015NScheme(),
+    Chen2026Scheme.name: Chen2026Scheme(),
 }
 
 
@@ -423,12 +450,6 @@ class DataProcessor:
 
         flag(data["n1p0_scheme_unit"] <= 0, "Non-positive aerosol concentration")
         flag(data["N_INP_per_L"] <= 0, "Non-positive observed INP concentration")
-
-        # Temperature validity check for the scheme
-        flag(
-            data["T_scheme_unit"] >= 0.01,
-            "Invalid temperature for parameterization formula"
-        )
 
         if self.config.restrict_to_published_t_range:
             t_min, t_max = self.scheme.valid_t_range
@@ -832,7 +853,7 @@ def main(config: Optional[Configuration] = None):
 
 if __name__ == "__main__":
     # Example: run multiple schemes for cross-comparison
-    cfg = Configuration(active_scheme="Chen2024",
+    cfg = Configuration(active_scheme="Chen2026",
                         plot_seasonal=False)
     
     main(cfg)  # Default: Chen2024
