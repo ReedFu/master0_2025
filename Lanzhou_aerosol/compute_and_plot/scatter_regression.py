@@ -10,6 +10,8 @@ Supported datasets (auto-detected from column names):
   • Trace metals            → datetime col: 'datetime', missing: -999
   • AQI / criteria gases    → datetime col: 'Date',     missing: NaN
   • Aerosol number conc.    → datetime col: '__dt__',       missing: NaN, 10-min resolution
+  • Ice-nucleating particles (INP) → datetime col: 'Time', missing: NaN
+    INP variables are selected at a specified 'T_a(degC)' temperature.
 
 Usage: edit the USER CONFIGURATION section below, then run:
     python scatter_regression.py
@@ -37,24 +39,33 @@ ion_data_path = r"D:\Coding\Data\Lanzhou_chemical\Ion\ion_data.csv"
 metal_data_path = r"D:\Coding\Data\Lanzhou_chemical\Metal\metal_data.csv"
 polution_data_path = r"D:\Coding\Data\Lanzhou_pollution\Xiaolei_Wang\1479A_data.csv"
 aerosol_data_path = r"D:\Coding\Data\Lanzhou_aerosol\SMPS+APS\aer_conc_results.csv"
-inp_data_path = r"todo"
+inp_data_path = r"D:\Coding\Data\Lanzhou_aerosol\SMPS+APS\INP+ns(v2.2).csv"
 
-DATASET_1_PATH = aerosol_data_path   # file containing COLUMN_X
-DATASET_2_PATH = metal_data_path   # file containing COLUMN_Y
+DATASET_1_PATH = aerosol_data_path     # file containing COLUMN_X
+DATASET_2_PATH = carbon_data_path     # file containing COLUMN_Y
 
 # --- Variables to correlate ---
-COLUMN_X = "N_10-1000nm"        # x-axis column name (must exist in DATASET_1)
-COLUMN_Y = "K"       # y-axis column name (must exist in DATASET_2)
+COLUMN_X = "N_10-500nm"               # x-axis column name (must exist in DATASET_1)
+COLUMN_Y = "EC(optical)"       # y-axis column name (must exist in DATASET_2)
 
-# --- Optional axis labels (None → use the column name verbatim) ---
+# --- INP temperature selection ---
+# Required for an axis using "N_INP(#/L)" or "n_s(#/m2)"; otherwise ignored.
+# Match the specified temperature in T_a(degC), in degrees Celsius.
+# Example: COLUMN_X = "N_INP(#/L)" and INP_TEMPERATURE_X = -15.0.
+INP_TEMPERATURE_X = None
+INP_TEMPERATURE_Y = None
+
+# --- Optional axis labels (None → column name, plus temperature for INP) ---
 AXIS_LABEL_X = None       # e.g. r"PM$_{2.5}$ ($\mu$g m$^{-3}$)"
 AXIS_LABEL_Y = None       # e.g. r"$N_{10-500}$ (cm$^{-3}$)"
 
 # --- Time resolution unification ---
-# Applies only when one dataset is the 10-min aerosol number concentration file.
-#   True  → resample aerosol data to 1-hour means before merging
-#   False → match each aerosol record to the nearest record within ±30 minutes
-UNIFY_RESOLUTION = False
+# Applies when either dataset is INP, or one is aerosol and the other standard.
+#   True  → resample INP / aerosol data to 1-hour means before merging
+#   False → match each INP record to the nearest record within ±30 minutes;
+#           without INP, use each aerosol record as the matching reference.
+# Two aerosol datasets retain their existing exact-timestamp alignment.
+UNIFY_RESOLUTION = True
 
 # --- Time range filter ---
 # Set LIMIT_TIME = True to restrict the analysis to a specific period.
@@ -64,13 +75,18 @@ TIME_END   = "2025-09-17 23:59"   # inclusive
 
 # --- Output ---
 # Set OUTPUT_PATH = None to display the figure interactively instead of saving.
-OUTPUT_PATH = r"D:\Codex\CaseStudy\Fig&Table\scatter_plot.png"
+OUTPUT_PATH = rf"D:\Codex\CaseStudy\Fig&Table\scatter_plot_{str(COLUMN_X)[0:2]}_{str(COLUMN_Y)[0:2]}.png"
 DPI = 300
 
 
 # ============================================================
 # DATASET DETECTION
 # ============================================================
+
+INP_COLUMNS = frozenset({"N_INP(#/L)", "n_s(#/m2)"})
+INP_TIME_COLUMN = "Time"
+INP_TEMPERATURE_COLUMN = "T_a(degC)"
+
 
 def detect_dataset_meta(df: pd.DataFrame) -> dict:
     """
@@ -82,20 +98,28 @@ def detect_dataset_meta(df: pd.DataFrame) -> dict:
     dict with keys:
         datetime_col : str   – name of the timestamp column
         is_aerosol   : bool  – True for the 10-min aerosol number dataset
+        is_inp       : bool  – True for the INP dataset
         fill_value   : float or None – -999 for OC/EC / ions / metals; None otherwise
     """
     cols = set(df.columns)
 
-    if "__dt__" in cols:
-        return {"datetime_col": "__dt__",       "is_aerosol": True,  "fill_value": None}
+    if INP_TIME_COLUMN in cols and INP_COLUMNS.intersection(cols):
+        return {"datetime_col": INP_TIME_COLUMN,
+                "is_aerosol": False, "is_inp": True, "fill_value": None}
+    elif "__dt__" in cols:
+        return {"datetime_col": "__dt__",
+                "is_aerosol": True, "is_inp": False, "fill_value": None}
     elif "Date" in cols:
-        return {"datetime_col": "Date",     "is_aerosol": False, "fill_value": None}
+        return {"datetime_col": "Date",
+                "is_aerosol": False, "is_inp": False, "fill_value": None}
     elif "datetime" in cols:
-        return {"datetime_col": "datetime", "is_aerosol": False, "fill_value": -999.0}
+        return {"datetime_col": "datetime",
+                "is_aerosol": False, "is_inp": False, "fill_value": -999.0}
     else:
         raise ValueError(
             "Cannot identify dataset type. "
-            "Expected a timestamp column named '__dt__', 'Date', or 'datetime'."
+            "Expected '__dt__', 'Date', or 'datetime', or an INP dataset "
+            "with a 'Time' timestamp column."
         )
 
 
@@ -103,20 +127,56 @@ def detect_dataset_meta(df: pd.DataFrame) -> dict:
 # DATA LOADING
 # ============================================================
 
-def load_series(path: str, column: str):
+def _filter_inp_temperature(df: pd.DataFrame, temperature: float,
+                           path: str) -> pd.DataFrame:
+    """Validate an INP temperature and select its rows before time alignment."""
+    if temperature is None:
+        raise ValueError(
+            f"An INP temperature is required for '{path}'. "
+            "Set INP_TEMPERATURE_X or INP_TEMPERATURE_Y for the INP axis."
+        )
+
+    try:
+        target = float(temperature)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("INP temperature must be a finite number in °C.") from exc
+    if not np.isfinite(target):
+        raise ValueError("INP temperature must be a finite number in °C.")
+
+    required = {INP_TIME_COLUMN, INP_TEMPERATURE_COLUMN}
+    missing = required.difference(df.columns)
+    if missing:
+        raise ValueError(f"INP dataset '{path}' is missing columns: {sorted(missing)}")
+
+    temperatures = pd.to_numeric(df[INP_TEMPERATURE_COLUMN], errors="coerce")
+    # Allow only floating-point round-off, not neighboring temperature levels.
+    mask = np.isclose(temperatures, target, rtol=0.0, atol=1e-6)
+    selected = df.loc[mask].copy()
+    if selected.empty:
+        available = sorted(temperatures.dropna().unique().tolist())
+        raise ValueError(
+            f"No INP records at {target:g} °C in '{path}'. "
+            f"Available temperatures: {available}"
+        )
+    return selected
+
+
+def load_series(path: str, column: str, temperature: float = None):
     """
     Read a CSV, detect its metadata, replace sentinel missing values with NaN,
     and return a time-indexed Series for the requested column.
+    For INP variables, select the requested temperature before extracting data.
 
     Parameters
     ----------
     path   : path to CSV file
     column : name of the data column to extract
+    temperature : required T_a(degC) value for an INP variable; ignored otherwise
 
     Returns
     -------
     series     : pd.Series indexed by datetime
-    is_aerosol : bool
+    meta       : dict returned by detect_dataset_meta()
     """
     df = pd.read_csv(path)
     print(path)
@@ -128,10 +188,12 @@ def load_series(path: str, column: str):
         raise ValueError(f"Column '{column}' not found in '{path}'.\n"
                          f"Available columns: {list(df.columns)}")
 
+    if column in INP_COLUMNS:
+        df = _filter_inp_temperature(df, temperature, path)
+
     meta     = detect_dataset_meta(df)
     dt_col   = meta["datetime_col"]
     fill     = meta["fill_value"]
-    is_aer   = meta["is_aerosol"]
 
     df[dt_col] = pd.to_datetime(df[dt_col])
     df         = df.set_index(dt_col).sort_index()
@@ -144,28 +206,28 @@ def load_series(path: str, column: str):
     series = series.dropna()
     series.name = column
 
-    return series, is_aer
+    return series, meta
 
 
 # ============================================================
 # MERGING
 # ============================================================
 
-def _resample_aerosol_hourly(series: pd.Series) -> pd.Series:
-    """Resample 10-min aerosol data to 1-hour means."""
+def _resample_hourly(series: pd.Series) -> pd.Series:
+    """Resample a temperature-filtered INP or aerosol series to 1-hour means."""
     return series.resample("1h").mean().dropna()
 
 
-def _merge_nearest(aerosol: pd.Series, other: pd.Series,
+def _merge_nearest(reference: pd.Series, other: pd.Series,
                    tolerance_min: int = 30) -> pd.DataFrame:
     """
-    For each aerosol timestamp find the closest timestamp in `other`
+    For each reference timestamp find the closest timestamp in `other`
     within ±tolerance_min minutes (using pd.merge_asof with tolerance).
 
-    Returns a DataFrame with columns [aerosol.name, other.name].
+    Returns a DataFrame with columns [reference.name, other.name].
     """
     tol   = pd.Timedelta(minutes=tolerance_min)
-    left  = aerosol.rename_axis("time").reset_index()
+    left  = reference.rename_axis("time").reset_index()
     right = other.rename_axis("time").reset_index()
 
     merged = pd.merge_asof(
@@ -175,38 +237,44 @@ def _merge_nearest(aerosol: pd.Series, other: pd.Series,
         direction="nearest",
         tolerance=tol,
     )
-    return merged.dropna(subset=[aerosol.name, other.name]).set_index("time")
+    return merged.dropna(subset=[reference.name, other.name]).set_index("time")
 
 
-def merge_series(s1: pd.Series, is_aer1: bool,
-                 s2: pd.Series, is_aer2: bool,
+def merge_series(s1: pd.Series, meta1: dict,
+                 s2: pd.Series, meta2: dict,
                  unify_resolution: bool) -> pd.DataFrame:
     """
     Align two time series into a paired DataFrame.
 
     Logic:
-      • Same resolution family (both aerosol or both standard):
-            inner join on the datetime index.
-      • One aerosol + one standard:
-            unify_resolution=True  → resample aerosol to 1 h, then inner join.
-            unify_resolution=False → nearest-match with ±30 min tolerance.
+      • Without INP, both aerosol or both standard retain their inner join.
+      • With INP, or one aerosol + one standard:
+            unify_resolution=True  → resample each INP / aerosol series to
+                                     1 h, then inner join.
+            unify_resolution=False → nearest-match with ±30 min tolerance,
+                                     using INP records as the reference when
+                                     present (s1 if both datasets are INP).
     """
-    if is_aer1 == is_aer2:
-        df = pd.concat([s1, s2], axis=1, join="inner").dropna()
-        return df
-
-    # One is aerosol, the other is standard (hourly)
-    aer_s, std_s = (s1, s2) if is_aer1 else (s2, s1)
+    has_inp = meta1["is_inp"] or meta2["is_inp"]
+    if not has_inp and meta1["is_aerosol"] == meta2["is_aerosol"]:
+        return pd.concat([s1, s2], axis=1, join="inner").dropna()
 
     if unify_resolution:
-        aer_hourly = _resample_aerosol_hourly(aer_s)
-        df = pd.concat([aer_hourly, std_s], axis=1, join="inner").dropna()
+        aligned1 = (
+            _resample_hourly(s1) if meta1["is_inp"] or meta1["is_aerosol"] else s1
+        )
+        aligned2 = (
+            _resample_hourly(s2) if meta2["is_inp"] or meta2["is_aerosol"] else s2
+        )
+        df = pd.concat([aligned1, aligned2], axis=1, join="inner").dropna()
     else:
-        df = _merge_nearest(aer_s, std_s, tolerance_min=30)
+        # INP takes priority even when it is on the y-axis or paired with aerosol.
+        first_is_reference = meta1["is_inp"] if has_inp else meta1["is_aerosol"]
+        reference, other = (s1, s2) if first_is_reference else (s2, s1)
+        df = _merge_nearest(reference, other, tolerance_min=30)
 
     # Preserve column order: s1 first, s2 second
-    col_order = [s1.name, s2.name]
-    return df[col_order] if set(col_order).issubset(df.columns) else df
+    return df[[s1.name, s2.name]]
 
 
 def apply_time_filter(df: pd.DataFrame, start: str, end: str) -> pd.DataFrame:
@@ -283,6 +351,15 @@ def _choose_legend_loc(x: np.ndarray, y: np.ndarray) -> str:
 # PLOTTING
 # ============================================================
 
+def _axis_label(column: str, temperature: float, custom_label: str) -> str:
+    """Include the selected INP temperature in default axis labels."""
+    if custom_label is not None:
+        return custom_label
+    if column in INP_COLUMNS:
+        return f"{column} (T = {float(temperature):g} °C)"
+    return column
+
+
 def _set_academic_style() -> None:
     """Configure matplotlib rcParams for a publication-ready figure."""
     plt.rcParams.update({
@@ -338,7 +415,7 @@ def make_scatter_plot(df: pd.DataFrame,
 
     # Scatter points
     ax.scatter(x, y,
-               s=18, alpha=0.60, linewidths=0.5, edgecolors='#3A7EBF', facecolors='white',
+               s=18, alpha=0.80, linewidths=0.5, edgecolors='#3A7EBF', facecolors='white',
                zorder=2, label="_nolegend_")
 
     # Regression line
@@ -387,19 +464,29 @@ def main() -> None:
 
     # 1. Load the two variables
     print(f"Loading '{COLUMN_X}' from: {DATASET_1_PATH}")
-    s1, is_aer1 = load_series(DATASET_1_PATH, COLUMN_X)
-    print(f"  → {len(s1)} valid records  |  aerosol dataset: {is_aer1}")
+    s1, meta1 = load_series(DATASET_1_PATH, COLUMN_X, INP_TEMPERATURE_X)
+    print(f"  → {len(s1)} valid records  |  aerosol: {meta1['is_aerosol']}  "
+          f"|  INP: {meta1['is_inp']}")
 
     print(f"Loading '{COLUMN_Y}' from: {DATASET_2_PATH}")
-    s2, is_aer2 = load_series(DATASET_2_PATH, COLUMN_Y)
-    print(f"  → {len(s2)} valid records  |  aerosol dataset: {is_aer2}")
+    s2, meta2 = load_series(DATASET_2_PATH, COLUMN_Y, INP_TEMPERATURE_Y)
+    print(f"  → {len(s2)} valid records  |  aerosol: {meta2['is_aerosol']}  "
+          f"|  INP: {meta2['is_inp']}")
+
+    # Distinct internal names also support the same INP variable at two temperatures.
+    s1 = s1.rename("x")
+    s2 = s2.rename("y")
 
     # 2. Merge (with optional resolution unification)
-    if is_aer1 != is_aer2:
+    needs_alignment = (
+        meta1["is_inp"] or meta2["is_inp"]
+        or meta1["is_aerosol"] != meta2["is_aerosol"]
+    )
+    if needs_alignment:
         mode = "resample to 1 h" if UNIFY_RESOLUTION else "nearest-match (±30 min)"
-        print(f"Time resolution mismatch detected → {mode}")
+        print(f"Time alignment → {mode}")
 
-    df = merge_series(s1, is_aer1, s2, is_aer2, UNIFY_RESOLUTION)
+    df = merge_series(s1, meta1, s2, meta2, UNIFY_RESOLUTION)
     print(f"Merged dataset: {len(df)} paired records")
 
     # 3. Optional time range filter
@@ -416,8 +503,8 @@ def main() -> None:
         )
 
     # 4. Compute regression statistics
-    x   = df[COLUMN_X].values
-    y   = df[COLUMN_Y].values
+    x   = df["x"].values
+    y   = df["y"].values
     reg = compute_regression(x, y)
 
     print("\nRegression summary:")
@@ -428,8 +515,11 @@ def main() -> None:
     print(f"  n        : {reg['n']}")
 
     # 5. Plot
-    make_scatter_plot(df, COLUMN_X, COLUMN_Y, reg, OUTPUT_PATH,
-                      label_x=AXIS_LABEL_X, label_y=AXIS_LABEL_Y)
+    make_scatter_plot(
+        df, "x", "y", reg, OUTPUT_PATH,
+        label_x=_axis_label(COLUMN_X, INP_TEMPERATURE_X, AXIS_LABEL_X),
+        label_y=_axis_label(COLUMN_Y, INP_TEMPERATURE_Y, AXIS_LABEL_Y),
+    )
 
 
 if __name__ == "__main__":
