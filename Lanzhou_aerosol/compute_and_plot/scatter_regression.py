@@ -432,7 +432,7 @@ def make_scatter_plot(df: pd.DataFrame,
     # Legend – placed in the least-crowded corner
     loc    = _choose_legend_loc(x, y)
     #loc = "upper right"  # fixed position for consistency
-    legend = ax.legend(loc=loc, handlelength=1.4,
+    legend = ax.legend(loc='best', handlelength=1.4,
                        handletextpad=0.5, borderpad=0.75)
     legend.get_frame().set_linewidth(0.6)
 
