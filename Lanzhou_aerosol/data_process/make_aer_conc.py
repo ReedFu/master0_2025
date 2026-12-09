@@ -181,10 +181,16 @@ final_psd_df, bin_metadata = validate_and_align_metadata(final_psd_df, bin_metad
 # ============================================================
 
 range_settings = [
+    {"low": 10, "high": 100, "required_status": ["status_smps"]},
     {"low": 10, "high": 500, "required_status": ["status_smps"]},
     {"low": 10, "high": 1000, "required_status": ["status_smps", "status_aps"]},
+    {"low": 500, "high": 1000, "required_status": ["status_aps"]},
     {"low": 500, "high": 2500, "required_status": ["status_smps", "status_aps"]},
     {"low": 1000, "high": 2500, "required_status": ["status_aps"]},
+    {"low": 1000, "high": 1500, "required_status": ["status_aps"]},
+    {"low": 1500, "high": 2000, "required_status": ["status_aps"]},
+    {"low": 2000, "high": 2500, "required_status": ["status_aps"]},
+
 ]
 
 
