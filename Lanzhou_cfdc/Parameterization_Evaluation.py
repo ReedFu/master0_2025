@@ -19,7 +19,7 @@ class Configuration:
 
     # File paths
     input_file: Path = Path(r"D:\Coding\Data\Lanzhou_chemical\INP+ns+phys+chem.csv")
-    output_dir: Path = Path(r"D:\Coding\master0_2025\Lanzhou_cfdc\parameterization\D15")
+    output_dir: Path = Path(r"D:\Coding\master0_2025\Lanzhou_cfdc\parameterization\F27(1)")
 
     # CSV column names
     col_datetime: str = "Time"
@@ -310,11 +310,68 @@ class Chen2026Scheme(ParameterizationScheme):
             * np.power(n1p0, exponent)
         )
 
+
+class LocalSchemeN0p5(ParameterizationScheme):
+    """Local scheme for n0.5- and temperature-based INP prediction.
+
+    N_INP = cf * n0.5^(0.108* (273.16 - T_K) - 1.937) * exp(0.187 * (273.16 - T_K) - 3.580)
+
+    Local data; refitted from DeMott2015 coefficients.
+    """
+
+    name = "LocalSchemeN0p5"
+    aerosol_variable = "n0p5"
+    aerosol_unit = "cm^-3"
+    temperature_unit = "kelvin"
+    inp_unit = "L^-1"
+    valid_t_range = (238.15, 253.15)
+    reference = "Local Scheme (N0.5) - refitted from DeMott2015 coefficients"
+
+    def predict(self, temperature, n0p5):
+        temperature = np.asarray(temperature, dtype=float)
+        n0p5 = np.asarray(n0p5, dtype=float)
+
+        exponent = 0.108 * (273.16 - temperature) - 1.937
+        return (
+            1 * np.power(n0p5, exponent)
+            * np.exp(0.187 * (273.16 - temperature) - 3.580)
+        )
+
+
+class LocalSchemeN1(ParameterizationScheme):
+    """Local scheme for n1.0- and temperature-based INP prediction.
+
+    N_INP = cf * n1^(0.0642 * (273.16 - T_K) - 1.124) * exp(0.303 * (273.16 - T_K) - 5.560)
+
+    Local data; refitted from Chen2026 coefficients; Changed n0.5 to n1.0.
+    """
+
+    name = "LocalSchemeN1"
+    aerosol_variable = "n1"
+    aerosol_unit = "cm^-3"
+    temperature_unit = "kelvin"
+    inp_unit = "L^-1"
+    valid_t_range = (238.15, 258.15)
+    reference = "Local Scheme (N1) - refitted from Chen2026 coefficients"
+
+    def predict(self, temperature, n1p0):
+        temperature = np.asarray(temperature, dtype=float)
+        n1p0 = np.asarray(n1p0, dtype=float)
+
+        exponent = 0.0642 * (273.16 - temperature) - 1.124
+        return (
+            1 * np.power(n1p0, exponent)
+            * np.exp(0.303 * (273.16 - temperature) - 5.560)
+        )
+
+
 # Registry: add new schemes here to make them selectable.
 SCHEME_REGISTRY: Dict[str, ParameterizationScheme] = {
     Chen2024Scheme.name: Chen2024Scheme(),
     DeMott2015Scheme.name: DeMott2015Scheme(),
     Chen2026Scheme.name: Chen2026Scheme(),
+    LocalSchemeN0p5.name: LocalSchemeN0p5(),
+    LocalSchemeN1.name: LocalSchemeN1(),
 }
 
 
@@ -877,7 +934,7 @@ def main(config: Optional[Configuration] = None):
 
 if __name__ == "__main__":
     # Example: run multiple schemes for cross-comparison
-    cfg = Configuration(active_scheme="DeMott2015",
+    cfg = Configuration(active_scheme="LocalSchemeN1",
                         plot_seasonal=False)
     
     main(cfg)  # Default: Chen2024
