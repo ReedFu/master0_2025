@@ -19,7 +19,7 @@ class Configuration:
 
     # File paths
     input_file: Path = Path(r"D:\Coding\Data\Lanzhou_chemical\INP+ns+phys+chem.csv")
-    output_dir: Path = Path(r"D:\Coding\master0_2025\Lanzhou_cfdc\parameterization\C26")
+    output_dir: Path = Path(r"D:\Coding\master0_2025\Lanzhou_cfdc\parameterization\D15")
 
     # CSV column names
     col_datetime: str = "Time"
@@ -27,7 +27,8 @@ class Configuration:
     col_temp_inp: str = "T_INP(degC)"  # Actual activation temperature (averaged)
     col_temp_obs: str = "T_a(degC)"    # Observation temperature setting
     col_obs: str = "N_INP(#/L)"
-    col_aerosol: str = "N_1000-2500nm"
+    col_aerosol_n1: str = "N_1000-2500nm"
+    col_aerosol_n0p5: str = "N_500-2500nm"
 
     # Data units (user must specify)
     unit_obs_inp: str = "#/L"           # Observed INP concentration unit
@@ -63,6 +64,23 @@ class Configuration:
                 "Summer": "#D55E00",
                 "Autumn": "#CC79A7",
             }
+
+    def get_aerosol_column(self, variable: str) -> str:
+        """Resolve a scheme's aerosol variable to the configured CSV column.
+
+        Add a mapping here when supporting another aerosol size range.
+        DataProcessor only uses the column required by the active scheme.
+        """
+        columns = {
+            "n1": self.col_aerosol_n1,
+            "n0p5": self.col_aerosol_n0p5,
+        }
+        if variable not in columns:
+            raise ValueError(
+                f"No CSV column configured for aerosol variable '{variable}'. "
+                f"Available variables: {', '.join(sorted(columns))}"
+            )
+        return columns[variable]
 
 
 # ============================================================
@@ -159,9 +177,9 @@ class ParameterizationScheme(ABC):
 
     To add a new scheme:
       1. Subclass ParameterizationScheme.
-      2. Implement `predict` and declare the scheme's expected units
-         (n1.0 unit, temperature unit, output unit) plus its valid
-         temperature range.
+      2. Implement `predict` and declare its aerosol_variable, aerosol_unit,
+         temperature_unit, inp_unit, and valid_t_range. Map a new aerosol
+         variable to a CSV column in Configuration.get_aerosol_column.
       3. Register it in SCHEME_REGISTRY below.
     The pipeline converts the user's data units to the scheme's units
     automatically, and converts the prediction back to the user's
@@ -171,8 +189,11 @@ class ParameterizationScheme(ABC):
     #: Canonical name used in Configuration.active_scheme
     name: str = "base"
 
-    #: Unit the scheme expects for n1.0 (e.g. "cm^-3")
-    n1_unit: str = "cm^-3"
+    #: Aerosol variable mapped to a CSV column by Configuration
+    aerosol_variable: str = "n1"
+
+    #: Unit the scheme expects for its aerosol concentration (e.g. "cm^-3")
+    aerosol_unit: str = "cm^-3"
 
     #: Unit the scheme expects for temperature (e.g. "degC")
     temperature_unit: str = "degC"
@@ -187,22 +208,24 @@ class ParameterizationScheme(ABC):
     reference: str = ""
 
     @abstractmethod
-    def predict(self, temperature, n1p0):
+    def predict(self, temperature, aerosol_number):
         """Predict INP concentration (in self.inp_unit).
 
         Parameters
         ----------
         temperature : array-like
             Activation temperature in self.temperature_unit.
-        n1p0 : array-like
-            Aerosol number concentration (D = 1.0-2.5 um) in self.n1_unit.
+        aerosol_number : array-like
+            Concentration for self.aerosol_variable in self.aerosol_unit.
+            The pipeline supplies this as the second positional argument.
         """
         raise NotImplementedError
 
     def describe(self) -> str:
         return (
             f"Scheme: {self.name} ({self.reference})\n"
-            f"  n1.0 unit:     {self.n1_unit}\n"
+            f"  aerosol input: {self.aerosol_variable}\n"
+            f"  aerosol unit:  {self.aerosol_unit}\n"
             f"  temperature:   {self.temperature_unit}\n"
             f"  output unit:  {self.inp_unit}\n"
             f"  valid T range: {self.valid_t_range[0]:g} to "
@@ -220,7 +243,8 @@ class Chen2024Scheme(ParameterizationScheme):
     """
 
     name = "Chen2024"
-    n1_unit = "cm^-3"
+    aerosol_variable = "n1"
+    aerosol_unit = "cm^-3"
     temperature_unit = "degC"
     inp_unit = "L^-1"
     valid_t_range = (-21.0, -7.0)
@@ -237,29 +261,26 @@ class Chen2024Scheme(ParameterizationScheme):
         )
 
 
-class DeMott2015NScheme(ParameterizationScheme):
-    """Example placeholder scheme showing the extension pattern.
+class DeMott2015Scheme(ParameterizationScheme):
+    """DeMott et al. (2015; Eq.2) n0.5- and temperature-based scheme.
 
-    DeMott et al. (2015) n-spectrum fit driven by n>500nm.
-    NOTE: illustrative template only - verify coefficients and the
-    n1.0->n>500nm mapping before scientific use.
+        N_INP = 1.0 * n0.5^1.25 * exp(0.46 * (273.16 - T_K) - 11.6)
+    
+    Fixed published coefficients; no refitting.
     """
 
     name = "DeMott2015"
-    n1_unit = "cm^-3"
-    temperature_unit = "degC"
+    aerosol_variable = "n0p5"
+    aerosol_unit = "cm^-3"  # Published aerosol input is in standard cm^-3.
+    temperature_unit = "kelvin"
     inp_unit = "L^-1"
-    valid_t_range = (-35.0, -10.0)
-    reference = "DeMott et al. (2015) - template"
+    valid_t_range = (238, 252)
+    reference = "DeMott et al. (2015) - Eq.2"
 
-    def predict(self, temperature, n1p0):
+    def predict(self, temperature, n0p5):
         temperature = np.asarray(temperature, dtype=float)
-        n1p0 = np.asarray(n1p0, dtype=float)
-        # Published form uses n>500nm; here n1.0 is a stand-in.
-        return (
-            1.0 * np.power(n1p0 * 1000.0, 0.0)  # placeholder
-            * np.exp(-0.55 * (-temperature) + 0.0)  # placeholder
-        )
+        n0p5 = np.asarray(n0p5, dtype=float)
+        return (1.0 * np.power(n0p5, 1.25) * np.exp(0.46 * (273.16 - temperature) - 11.6))
 
 
 class Chen2026Scheme(ParameterizationScheme):
@@ -272,7 +293,8 @@ class Chen2026Scheme(ParameterizationScheme):
     """
 
     name = "Chen2026"
-    n1_unit = "cm^-3"
+    aerosol_variable = "n1"
+    aerosol_unit = "cm^-3"
     temperature_unit = "kelvin"
     inp_unit = "L^-1"
     valid_t_range = (238.15, 258.15)
@@ -291,7 +313,7 @@ class Chen2026Scheme(ParameterizationScheme):
 # Registry: add new schemes here to make them selectable.
 SCHEME_REGISTRY: Dict[str, ParameterizationScheme] = {
     Chen2024Scheme.name: Chen2024Scheme(),
-    DeMott2015NScheme.name: DeMott2015NScheme(),
+    DeMott2015Scheme.name: DeMott2015Scheme(),
     Chen2026Scheme.name: Chen2026Scheme(),
 }
 
@@ -367,6 +389,7 @@ class DataProcessor:
     def __init__(self, config: Configuration, scheme: ParameterizationScheme):
         self.config = config
         self.scheme = scheme
+        self.aerosol_column = config.get_aerosol_column(scheme.aerosol_variable)
 
     def load_and_process(self):
         """Load data, convert units, screen records, and generate predictions."""
@@ -387,25 +410,21 @@ class DataProcessor:
             data = data.loc[mask].copy()
             print(f"Filtered to time range {start} to {end}: {len(data)} records remain.")
 
-        required = [
-            self.config.col_season,
-            self.config.col_temp_inp,
-            self.config.col_temp_obs,
-            self.config.col_obs,
-            self.config.col_aerosol,
-        ]
-
-        missing = [col for col in required if col not in data.columns]
-        if missing:
-            raise ValueError(f"Missing required columns: {missing}")
-
-        # Convert numeric columns
+        # Only require and screen the aerosol input used by this scheme.
         numeric_cols = [
             self.config.col_temp_inp,
             self.config.col_temp_obs,
             self.config.col_obs,
-            self.config.col_aerosol,
+            self.aerosol_column,
         ]
+        required = [self.config.col_season, *numeric_cols]
+        missing = [col for col in required if col not in data.columns]
+        if missing:
+            raise ValueError(
+                f"Missing required columns for scheme '{self.scheme.name}': {missing}"
+            )
+
+        # Convert numeric columns
         for col in numeric_cols:
             data[col] = pd.to_numeric(data[col], errors="coerce")
 
@@ -414,7 +433,9 @@ class DataProcessor:
         print(f"  User INP unit:     {self.config.unit_obs_inp}")
         print(f"  User aerosol unit: {self.config.unit_obs_aerosol}")
         print(f"  User temperature:  {self.config.unit_temperature}")
-        print(f"  Scheme expects:    {self.scheme.n1_unit} (aerosol), "
+        print(f"  Aerosol input:     {self.scheme.aerosol_variable} "
+              f"from '{self.aerosol_column}'")
+        print(f"  Scheme expects:    {self.scheme.aerosol_unit} (aerosol), "
               f"{self.scheme.temperature_unit} (temp), "
               f"{self.scheme.inp_unit} (output)")
 
@@ -424,10 +445,10 @@ class DataProcessor:
         )
 
         # Convert aerosol to scheme's unit
-        data["n1p0_scheme_unit"] = UnitConverter.convert_concentration(
-            data[self.config.col_aerosol],
+        data["aerosol_scheme_unit"] = UnitConverter.convert_concentration(
+            data[self.aerosol_column],
             self.config.unit_obs_aerosol,
-            self.scheme.n1_unit,
+            self.scheme.aerosol_unit,
         )
 
         # Convert temperature to scheme's unit
@@ -448,7 +469,7 @@ class DataProcessor:
         finite = np.isfinite(data[numeric_cols]).all(axis=1)
         flag(~finite, "Missing or non-finite numerical value")
 
-        flag(data["n1p0_scheme_unit"] <= 0, "Non-positive aerosol concentration")
+        flag(data["aerosol_scheme_unit"] <= 0, "Non-positive aerosol concentration")
         flag(data["N_INP_per_L"] <= 0, "Non-positive observed INP concentration")
 
         if self.config.restrict_to_published_t_range:
@@ -479,7 +500,7 @@ class DataProcessor:
 
         # Generate predictions (in scheme's output unit)
         pred_scheme_unit = self.scheme.predict(
-            valid["T_scheme_unit"], valid["n1p0_scheme_unit"]
+            valid["T_scheme_unit"], valid["aerosol_scheme_unit"]
         )
 
         # Convert prediction to standard L^-1 for comparison with obs
@@ -836,7 +857,10 @@ def main(config: Optional[Configuration] = None):
 
     (config.output_dir / "implementation_notes.txt").write_text(
         f"Scheme: {scheme.name} ({scheme.reference})\n"
-        f"n1.0 input unit: {scheme.n1_unit}\n"
+        f"Aerosol variable: {scheme.aerosol_variable}\n"
+        f"Aerosol CSV column: {processor.aerosol_column}\n"
+        f"Aerosol input unit: {scheme.aerosol_unit}\n"
+        "Converted aerosol column: aerosol_scheme_unit\n"
         f"Temperature unit: {scheme.temperature_unit}\n"
         f"Output unit: {scheme.inp_unit}\n"
         f"User data units: INP={config.unit_obs_inp}, "
@@ -853,7 +877,7 @@ def main(config: Optional[Configuration] = None):
 
 if __name__ == "__main__":
     # Example: run multiple schemes for cross-comparison
-    cfg = Configuration(active_scheme="Chen2026",
+    cfg = Configuration(active_scheme="DeMott2015",
                         plot_seasonal=False)
     
     main(cfg)  # Default: Chen2024
